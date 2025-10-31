@@ -1,0 +1,818 @@
+<!doctype html>
+<html lang="nl">
+<head>
+  <meta charset="utf-8" />
+  <title>Data analyse – offline (v6.9)</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <style>
+    :root { --bg:#fff; --fg:#111318; --muted:#6b7280; --accent:#4E79A7; --panel:#fafafa; --border:#e5e7eb; --ok:#059669; --err:#dc2626; }
+    html,body{margin:0;padding:0;background:var(--bg);color:var(--fg);font-family:ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial}
+    .wrap{max-width:1260px;margin:0 auto;padding:20px}
+    h1{margin:0 0 4px 0;font-size:1.6rem}.sub{color:var(--muted);margin-bottom:14px}
+    .panel{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:12px;margin:12px 0}
+    .grid{display:grid;gap:12px}
+    .g2{grid-template-columns:1fr}@media(min-width:1000px){.g2{grid-template-columns:1fr 1fr}}
+    label{font-size:.9rem;color:var(--muted);margin-right:8px}
+    select,button,input[type="text"],input[type="number"],input[type="checkbox"],input[type="file"]{border:1px solid var(--border);border-radius:8px;padding:8px 10px;background:#fff;font-size:.95rem}
+    button{background:var(--accent);color:#fff;border:none;cursor:pointer}
+    .controls{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start}
+    .group{display:flex;flex-direction:column;gap:6px}
+    .hint{color:var(--muted);font-size:.85rem}
+    .chart{background:#fff;border:1px solid var(--border);border-radius:10px;padding:8px}
+    .tblwrap{overflow:auto;max-height:260px;border:1px solid var(--border);border-radius:8px;background:#fff}
+    table{border-collapse:collapse;width:100%;font-size:.9rem}
+    th,td{border-bottom:1px solid #f0f0f0;padding:6px 8px;text-align:left;white-space:nowrap}
+    th{position:sticky;top:0;background:#fff}
+    .badge{display:inline-block;padding:2px 8px;border-radius:999px;border:1px solid var(--border);font-size:.8rem}
+    .ok{color:#065f46;border-color:#a7f3d0;background:#ecfdf5}
+    .err{color:#7f1d1d;border-color:#fecaca;background:#fef2f2}
+    .kpi{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px}
+    .kpi .box{background:#fff;border:1px solid var(--border);border-radius:10px;padding:10px 12px}
+    .kpi .title{color:var(--muted);font-size:.85rem}
+    .kpi .value{font-size:1.4rem;font-weight:600}
+    .log{font-family:ui-monospace, SFMono-Regular, Menlo, Consolas; font-size:.85rem; white-space:pre-wrap; color:#374151}
+    .dz{border:2px dashed var(--border); border-radius:10px; padding:10px 14px; color:#6b7280; background:#fff;}
+    .dz.drag{border-color:#4E79A7; background:#f0f7ff; color:#1f3b66;}
+    .row{display:flex; gap:10px; flex-wrap:wrap; align-items:center}
+    .info { display:inline-flex; align-items:center; justify-content:center; width:16px; height:16px; border-radius:50%; background:#eef2f7; color:#374151; font-size:.8rem; font-weight:700; cursor:help; position:relative; border:1px solid #d1d5db; }
+    .info .tip { display:none; position:absolute; z-index:30; top:22px; left:0; max-width:340px; background:#111; color:#fff; padding:8px 10px; border-radius:8px; font-size:.85rem; line-height:1.25; box-shadow:0 10px 24px rgba(0,0,0,.15) }
+    .info:hover .tip { display:block }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Data analyse</h1>
+  <div class="sub">Interactieve infographic uit Excel/CSV (offline). Kies lokaal bestand of plak een URL. Stel header-rijen, kolommen, waarde/aggregatie en grafiektype in.</div>
+
+  <div class="panel">
+    <div class="controls">
+      <div class="group">
+        <div class="row">
+          <label><strong>Lokaal bestand</strong></label>
+          <span class="info">i<span class="tip">Kies of sleep een .xlsx of .csv. CSV: eerste rij = kolomnamen.</span></span>
+        </div>
+        <input id="fileInput" type="file" accept=".xlsx,.xls,.csv" />
+        <div id="dropZone" class="dz">Sleep je .xlsx of .csv hierheen</div>
+      </div>
+
+      <div class="group">
+        <div class="row">
+          <label><strong>Of: Excel/CSV URL</strong></label>
+          <span class="info">i<span class="tip">Plak een raw of blob GitHub‑link (.xlsx of .csv). Blob‑links worden omgezet. CSV wordt automatisch gedetecteerd.</span></span>
+        </div>
+        <div class="row">
+          <input id="excelUrl" type="text" size="46" placeholder="https://raw.githubusercontent.com/.../bestand.xlsx of .csv" />
+          <button id="btnLoad">Load URL</button>
+          <span id="status" class="badge" style="display:none"></span>
+        </div>
+      </div>
+
+      <div class="group">
+        <div class="row">
+          <label><strong>Sheet</strong></label>
+          <span class="info">i<span class="tip">Kies werkblad (CSV heeft er 1). Pivot ‘Dashboard’ werkt nu met ‘Row Labels’ als header.</span></span>
+        </div>
+        <select id="sheetName" disabled style="min-width:220px"></select>
+        <div class="hint" id="sheetInfo"></div>
+      </div>
+
+      <div class="group">
+        <div class="row">
+          <label><strong>Header‑rijen</strong></label>
+          <span class="info">i<span class="tip">Auto zoekt 1–2 titelrijen. Zet op ‘1’ als titels lijken op “naam / 2023”.</span></span>
+        </div>
+        <select id="hdrRows" disabled>
+          <option value="auto" selected>Auto</option>
+          <option value="1">1</option>
+          <option value="2">2</option>
+          <option value="3">3</option>
+        </select>
+        <div class="hint">Pivot? Auto → header wordt ‘Row Labels’, rest zijn waarden.</div>
+      </div>
+
+      <div class="group">
+        <div class="row"><label><strong>Categorie</strong></label><span class="info">i<span class="tip">Dimensie voor verdeling (labels). Voor NACE: ‘Raw labels’ of ‘nace_description’.</span></span></div>
+        <select id="category" disabled style="min-width:220px"></select>
+      </div>
+
+      <div class="group">
+        <div class="row"><label><strong>Subcategorie</strong></label><span class="info">i<span class="tip">Tweede hiërarchieniveau (optioneel). Laat leeg voor 1D charts of kies bv. code.</span></span></div>
+        <select id="subcategory" disabled style="min-width:220px"></select>
+      </div>
+
+      <div class="group">
+        <div class="row"><label><strong>Jaar/periode</strong></label><span class="info">i<span class="tip">Tijdsdimensie (jaar/kwartaal/maand). Nodig voor trendgrafiek. In pivot ‘Dashboard’ vaak niet aanwezig.</span></span></div>
+        <select id="time" disabled style="min-width:220px"></select>
+      </div>
+
+      <div class="group">
+        <div class="row"><label><strong>Waarde – bron</strong></label><span class="info">i<span class="tip">Kies kolom of formule met @kolom (bv. @aantal/@populatie).</span></span></div>
+        <select id="valueSource">
+          <option value="column" selected>Kolom</option>
+          <option value="expr">Formule (@kolom)</option>
+        </select>
+        <div id="valueColWrap">
+          <label>Kolom</label><select id="value" disabled style="min-width:220px"></select>
+        </div>
+        <div id="valueExprWrap" style="display:none">
+          <label>Formule</label>
+          <input id="valueExpr" type="text" size="24" placeholder="@aantal_gebruikt / 100" />
+          <div class="hint">Toegestaan: + - * / ( ) en @kolom. Niet‑numeriek ⇒ 0.</div>
+        </div>
+      </div>
+
+      <div class="group">
+        <div class="row"><label><strong>Aggregatie</strong></label><span class="info">i<span class="tip">Som, gemiddelde, aantal rijen of aantal uniek van een kolom.</span></span></div>
+        <select id="aggType">
+          <option value="sum" selected>Som</option>
+          <option value="avg">Gemiddelde</option>
+          <option value="count">Aantal rijen</option>
+          <option value="countDistinct">Aantal uniek van…</option>
+        </select>
+        <div id="distinctWrap" style="display:none">
+          <label>Uniek van</label><select id="distinctCol" style="min-width:220px"></select>
+        </div>
+      </div>
+
+      <div class="group">
+        <div class="row"><label><strong>Formaat</strong></label><span class="info">i<span class="tip">Getal, % (aandeel) of valuta (met symbool en decimalen).</span></span></div>
+        <select id="valueFormat">
+          <option value="number" selected>Getal</option>
+          <option value="percent">Percent</option>
+          <option value="currency">Valuta</option>
+        </select>
+        <div class="row">
+          <label>Valutasymbool</label><input id="currencySym" type="text" value="€" style="width:56px" />
+          <label>Decimalen</label><input id="decimals" type="number" value="0" min="0" max="6" style="width:64px" />
+        </div>
+        <label class="row"><input id="showOthers" type="checkbox" checked /> Toon “Overig” <span class="info">i<span class="tip">Voegt samenvattingscategorie toe met rest buiten Top N.</span></span></label>
+        <label class="row"><input id="hideTotals" type="checkbox" checked /> ‘Grand Total/Totaal’ verbergen</label>
+      </div>
+
+      <div class="group">
+        <div class="row"><label><strong>Grafiek categorie</strong></label><span class="info">i<span class="tip">Bar (duidelijk), Treemap (hiërarchie), Donut (verdeling). Treemap valt terug naar 1D indien nodig.</span></span></div>
+        <select id="catChartType">
+          <option value="bar" selected>Bar</option>
+          <option value="treemap">Treemap</option>
+          <option value="donut">Donut</option>
+        </select>
+        <div class="row"><label><strong>Grafiek trend</strong></label><span class="info">i<span class="tip">Line, Area of Scatter. Gebruikt Top N (en optioneel Overig).</span></span></div>
+        <select id="trendChartType">
+          <option value="line" selected>Line</option>
+          <option value="area">Area</option>
+          <option value="scatter">Scatter</option>
+        </select>
+        <div class="row"><label><strong>Top N</strong></label><span class="info">i<span class="tip">Aantal categorieën in bar/donut/trend. Lager = rustiger grafieken.</span></span></div>
+        <input id="topN" type="number" min="3" max="25" value="12" style="width:80px" />
+      </div>
+
+      <div class="group">
+        <label><strong>Acties</strong></label>
+        <div class="row">
+          <button id="btnRender" disabled>Render</button>
+          <button id="btnPng" disabled>PNG</button>
+          <button id="btnSvg" disabled>SVG</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid g2">
+    <div class="panel">
+      <strong>Titel</strong>
+      <input id="title" type="text" style="width:100%;margin-top:6px" value="Data analyse" />
+      <div style="height:6px"></div>
+      <strong>Ondertitel</strong>
+      <input id="subtitle" type="text" style="width:100%;margin-top:6px" value="Interactieve infographic uit Excel/CSV" />
+    </div>
+    <div class="panel">
+      <div class="kpi" id="kpis"></div>
+    </div>
+  </div>
+
+  <div class="panel chart" id="catChart" style="height:520px;"></div>
+
+  <div class="grid g2">
+    <div class="chart" id="secondaryChart" style="height:520px;"></div>
+    <div class="chart" id="trendChart" style="height:520px;"></div>
+  </div>
+
+  <div class="panel">
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <strong>Data preview (eerste 25 rijen)</strong>
+      <span class="hint" id="colProfileHint"></span>
+    </div>
+    <div class="tblwrap" id="tbl"></div>
+  </div>
+
+  <div class="panel">
+    <strong>Status & logs</strong>
+    <div id="log" class="log"></div>
+  </div>
+
+  <div class="panel hint" id="foot"></div>
+</div>
+
+<script>
+"use strict";
+var palette = ["#4E79A7","#F28E2B","#E15759","#76B7B2","#59A14F","#EDC949","#AF7AA1","#FF9DA7","#9C755F","#BAB0AC"];
+var badTokens = [/^__?empty/i, /^unnamed/i];
+
+function el(id){ return document.getElementById(id); }
+function tidy(s){ return String(s == null ? "" : s).trim(); }
+function isBad(name){ return badTokens.some(function(rx){ return rx.test(String(name)); }); }
+
+var workbook=null, sourceLabel="", currentRows=[], currentCols=[], currentSheet="", rawMatrix=null;
+function log(msg){ var d=new Date().toISOString().replace("T"," ").replace("Z",""); el("log").textContent += "["+d+"] "+msg+"\n"; }
+function setStatus(kind,text){ var s=el("status"); s.style.display="inline-block"; s.className="badge "+(kind==="ok"?"ok":"err"); s.innerHTML=text; log(text); }
+function setLoading(on){ var s=el("status"); s.style.display="inline-block"; s.className="badge"; s.innerHTML=on?'<span class="spn"></span> Laden…':''; if(on) log("Start load…"); }
+
+/* Helpers */
+function setSelectOptions(sel, values, selected){
+  sel.disabled = false;
+  sel.innerHTML = "";
+  values.forEach(function(v){
+    var o=document.createElement("option"); o.value=v; o.textContent=v; if (selected && v===selected) o.selected=true; sel.appendChild(o);
+  });
+  if (!sel.value && values.length) sel.value = values[0];
+}
+function isNumericLike(v){ var n=Number(v); return isFinite(n); }
+function isYearLike(v){ return /^\s*\d{4}\s*$/.test(String(v||"")); }
+function isYQLike(v){ return /^\s*Q[1-4]\s*\d{4}\s*$/i.test(String(v||"")); }
+function isYearMonthLike(v){ return /^\s*\d{4}[-/ ]?(0?[1-9]|1[0-2])\s*$/.test(String(v||"")); }
+function isDateLike(v){ return isYearLike(v)||isYQLike(v)||isYearMonthLike(v); }
+
+function sanitizeHeader(name){
+  if (name.indexOf(" / ")===-1) return name;
+  var parts=name.split(" / "), last=parts[parts.length-1];
+  // strip NACE-achtige code/jaar/long suffix
+  if (isNumericLike(last) || isDateLike(last) || /^\d{1,2}(\.\d{1,2}){0,3}$/.test(last) || last.length>25)
+    return parts.slice(0,-1).join(" / ");
+  return name;
+}
+
+/* PIVOT: Row Labels-detectie en rewrite naar nette headers */
+function tryPivotRewrite(matrix, maxScan){
+  if (!Array.isArray(matrix) || !matrix.length) return null;
+  var scan = Math.min(maxScan||30, matrix.length-1);
+  for (var r=0; r<=scan; r++){
+    var row = matrix[r]||[];
+    var c0 = tidy(row[0]||"");
+    if (/^row\s*labels$/i.test(c0)){ // kandidaat header-rij
+      var next = matrix[r+1]||[];
+      // vertrouwen: genoeg numeriek in next of “Sum of” headers aanwezig
+      var width = Math.max(row.length, next.length);
+      var nonEmpty=0, numeric=0, hasSumHeader=false;
+      for (var c=0;c<width;c++){
+        var vNext = next[c];
+        if (vNext!==null && vNext!==undefined && vNext!==""){ nonEmpty++; if (isFinite(Number(vNext))) numeric++; }
+        var h = tidy(row[c]||"");
+        if (/^(sum|average|avg|count)\s+of\s+/i.test(h)) hasSumHeader=true;
+      }
+      var confident = (nonEmpty>0 && numeric/nonEmpty>=0.4) || hasSumHeader;
+      if (!confident) continue;
+
+      // Bouw headers rechtstreeks uit deze rij
+      var header = [];
+      for (var c=0;c<width;c++){
+        var h = tidy(row[c]||"");
+        if (c===0){ h = "Raw labels"; }
+        h = h || ("col_"+(c+1));
+        header.push(h);
+      }
+      // Data start op r+1
+      var rows=[];
+      for (var rr=r+1; rr<matrix.length; rr++){
+        var src = matrix[rr]||[];
+        var obj={}, empty=true;
+        for (var cc=0; cc<header.length; cc++){
+          var val = (typeof src[cc]!=="undefined") ? src[cc] : null;
+          if (val!==null && val!=="") empty=false;
+          obj[header[cc]] = (val===""?null:val);
+        }
+        if (!empty) rows.push(obj);
+      }
+      // Houd alleen kolommen met data
+      var keep = header.filter(function(h){ return rows.some(function(r){ return r[h]!=null; }); });
+      var pruned = rows.map(function(r){ var o={}; keep.forEach(function(k){ o[k]=r[k]; }); return o; });
+      return { rows: pruned, cols: keep, hdrUsed: [r+1] }; // 1-based index terug
+    }
+  }
+  return null;
+}
+
+/* Overige header-heuristiek */
+function headerScore(row){
+  var cells=(row||[]).map(tidy).filter(Boolean); if(!cells.length) return 0;
+  var headerish=0; cells.forEach(function(v){ var nonData=!isNumericLike(v)&&!isDateLike(v)&&!/^(grand\s*total|totaal)$/i.test(v); if(nonData) headerish++; });
+  return headerish/cells.length;
+}
+function detectHeaderRowsAuto(matrix){
+  var idx=-1, best=-1; for (var i=0;i<Math.min(10,matrix.length);i++){ var sc=headerScore(matrix[i]); if(sc>best){best=sc; idx=i;} }
+  if (idx<0) idx=0; var layers=[idx];
+  if (idx+1<matrix.length){ var s1=headerScore(matrix[idx]), s2=headerScore(matrix[idx+1]); if(s1>=0.6 && s2>=0.6) layers.push(idx+1); }
+  return layers;
+}
+
+function buildObjects(matrix, hdrOverride){
+  if (!matrix || !matrix.length) return {rows:[], cols:[], hdrUsed:[]};
+
+  // 1) speciale pivot-rewrite: als ‘Row Labels’ aanwezig is
+  var pivot = tryPivotRewrite(matrix, 30);
+  if (pivot && hdrOverride==="auto"){
+    return pivot;
+  }
+
+  // 2) generiek (multi-header)
+  var layers;
+  if (hdrOverride==="1") layers=[0];
+  else if (hdrOverride==="2") layers=[0,1];
+  else if (hdrOverride==="3") layers=[0,1,2];
+  else layers=detectHeaderRowsAuto(matrix);
+
+  // bij override: verschuif vanaf eerste niet-lege rij
+  if (hdrOverride!=="auto"){
+    var firstIdx=0; for (var r=0;r<Math.min(10,matrix.length);r++){ var nonEmpty=(matrix[r]||[]).some(function(v){return v!=null && v!=="";}); if(nonEmpty){ firstIdx=r; break; } }
+    layers=[]; var want=Number(hdrOverride); for (var i=0;i<want;i++){ if(firstIdx+i<matrix.length) layers.push(firstIdx+i); }
+    if(!layers.length) layers=[0];
+  }
+
+  var width=0; matrix.forEach(function(row){ if (row.length>width) width=row.length; });
+  var header=[]; for (var c=0;c<width;c++){
+    var parts=[]; layers.forEach(function(hr){ var v=tidy((matrix[hr]&&typeof matrix[hr][c]!=="undefined")?matrix[hr][c]:""); if(v&&!isBad(v)) parts.push(v); });
+    header.push(sanitizeHeader(parts.length?parts.join(" / "):("col_"+(c+1))));
+  }
+  var start=Math.max.apply(null,layers)+1, rows=[];
+  for (var rr=start; rr<matrix.length; rr++){
+    var src=matrix[rr]||[], obj={}, empty=true;
+    for (var k=0;k<width;k++){ var val=(typeof src[k]!=="undefined")?src[k]:null; if (val!==null && val!=="") empty=false; obj[header[k]]=(val===""?null:val); }
+    if (!empty) rows.push(obj);
+  }
+  var keep=header.filter(function(h){ return rows.some(function(r){ return r[h]!=null; }); });
+  var pruned=rows.map(function(r){ var o={}; keep.forEach(function(k){ o[k]=r[k]; }); return o; });
+  return { rows:pruned, cols:keep, hdrUsed: layers.map(function(i){return i+1;}) };
+}
+
+/* Detectie categorie/tijd/waarde */
+function detectColumns(cols, rows){
+  var lc=cols.map(function(c){return c.toLowerCase();});
+  function find(preds){ for (var i=0;i<lc.length;i++){ for (var j=0;j<preds.length;j++){ if(lc[i].indexOf(preds[j])!==-1) return cols[i]; } } return ""; }
+  var category=find(["raw labels","row labels","label","omschrijving","description","naam","nace","sect","code","categorie","category"]);
+  var subcategory="";
+  var time=find(["jaar","year","quarter","kwartaal","periode","period","month","maand"]);
+  if (!time){
+    for (var i2=0;i2<cols.length;i2++){
+      var c=cols[i2]; var vals=rows.slice(0,200).map(function(r){return r[c];}).filter(function(v){return v!=null;}).map(String);
+      var hits=vals.filter(function(v){return /^\d{4}$/.test(v);}); if (hits.length>=Math.min(5,vals.length)){ time=c; break; }
+    }
+  }
+  var prio=["value","waarde","omzet","aantal","count","totaal","total","som","volume","amount","revenue","order","col_3"];
+  var value=""; for (var p=0;p<prio.length && !value;p++){ for (var i3=0;i3<lc.length;i3++){ if(lc[i3].indexOf(prio[p])!==-1){ value=cols[i3]; break; } } }
+  if (!value){
+    var best="", bestSum=-Infinity;
+    cols.forEach(function(c){ var sum=0, has=false; rows.forEach(function(r){ var n=Number(r[c]); if(isFinite(n)){ has=true; sum+=n; } }); if(has && sum>bestSum){ bestSum=sum; best=c; } });
+    value=best;
+  }
+  return {category:category, subcategory:subcategory, value:value, time:time};
+}
+
+/* Waarde (kolom of formule) + aggregaties */
+function evalExprForRow(expr, row){
+  var e=String(expr||"");
+  var usedCols = Object.keys(row).sort(function(a,b){return b.length-a.length;});
+  usedCols.forEach(function(col){
+    var token = "@"+col.replace(/[-/\\^$*+?.()|[\]{}]/g,"\\$&");
+    var re = new RegExp(token,"g");
+    var v = Number(row[col]); if (!isFinite(v)) v = 0;
+    e = e.replace(re, "(" + v + ")");
+  });
+  if (!/^[0-9+\-*/().\s]+$/.test(e)) return NaN;
+  try{ var fn=new Function("return ("+e+")"); var out=fn(); var n=Number(out); return isFinite(n)?n:NaN; }catch(_){ return NaN; }
+}
+function groupAggregate(rows, keys, cfg){
+  var label = cfg.label || "___v";
+  var map = new Map();
+  rows.forEach(function(r){
+    var k = keys.map(function(k){ return String(r[k]||""); }).join("§");
+    var slot = map.get(k);
+    if (!slot){ slot = { __k:k, __cnt:0, __sum:0, __set:new Set() }; map.set(k, slot); }
+    var v;
+    if (cfg.mode==="count"){ v=1; }
+    else if (cfg.mode==="countDistinct"){ var dv=r[cfg.distinctCol]; if(dv!=null) slot.__set.add(String(dv)); v=0; }
+    else { v=Number(cfg.getValue(r)); if(!isFinite(v)) v=0; }
+    slot.__cnt++; slot.__sum+=v;
+  });
+  var out=[]; map.forEach(function(slot,k){
+    var parts=k.split("§"); var o={}; keys.forEach(function(kk,i){ o[kk]=parts[i]; });
+    if (cfg.mode==="sum") o[label]=slot.__sum;
+    else if (cfg.mode==="avg") o[label]=(slot.__cnt? slot.__sum/slot.__cnt : 0);
+    else if (cfg.mode==="count") o[label]=slot.__cnt;
+    else if (cfg.mode==="countDistinct") o[label]=slot.__set.size;
+    out.push(o);
+  });
+  return out;
+}
+function toPercentify(arr, label){
+  var total=arr.reduce(function(s,r){return s+(Number(r[label])||0);},0);
+  if (total<=0) return arr.map(function(r){ var o=Object.assign({},r); o[label]=0; return o; });
+  return arr.map(function(r){ var o=Object.assign({},r); o[label]=(Number(r[label])||0)/total; return o; });
+}
+
+/* UI */
+function tblPreview(rows, cols){
+  var head="<tr>"+cols.map(function(c){return "<th>"+c+"</th>";}).join("")+"</tr>";
+  var body=rows.slice(0,25).map(function(r){ return "<tr>"+cols.map(function(c){ return "<td>"+(r[c]==null?"":r[c])+"</td>"; }).join("")+"</tr>"; }).join("");
+  el("tbl").innerHTML = rows.length ? "<table><thead>"+head+"</thead><tbody>"+body+"</tbody></table>" : '<div class="hint" style="padding:6px">Geen rijen gevonden in deze sheet.</div>';
+}
+function profile(cols, rows){
+  var parts=cols.map(function(c){
+    var vals=rows.map(function(r){return r[c];}).filter(function(v){return v!=null;});
+    var uniq={}; vals.forEach(function(v){ uniq[String(v)]=true; });
+    var num=0,sum=0; vals.forEach(function(v){ var n=Number(v); if(isFinite(n)){ num++; sum+=n; } });
+    return '<span class="badge">'+c+': '+(num>0?('num Σ='+sum.toLocaleString("nl-NL")):('str k='+Object.keys(uniq).length))+'</span>';
+  });
+  el("colProfileHint").innerHTML=parts.join(" ");
+}
+function parseYearish(v){ if (v && v.getFullYear) return v.getFullYear(); var s=String(v||""); var m=s.match(/\d{4}/); return m ? Number(m[0]) : null; }
+function formatNumber(n, kind, dec, cur){
+  if (kind==="percent") return (n).toLocaleString("nl-NL",{style:'percent',minimumFractionDigits:dec,maximumFractionDigits:dec});
+  if (kind==="currency") return (n).toLocaleString("nl-NL",{minimumFractionDigits:dec,maximumFractionDigits:dec})+" "+(cur||"€");
+  return (n).toLocaleString("nl-NL",{minimumFractionDigits:dec,maximumFractionDigits:dec});
+}
+function updateKPIs(rows, picks, valueGetter, aggCfg, fmt){
+  var label="___v";
+  var aggAll = groupAggregate(rows, [], { mode: aggCfg.mode==="countDistinct"?"count":"sum", getValue:valueGetter, label });
+  var total = aggAll.length ? aggAll[0][label] : 0;
+
+  var cats=null, topName="", topVal=0;
+  if (picks.category){
+    var aggCat = groupAggregate(rows.filter(function(r){return r[picks.category]!=null;}), [picks.category], { mode: aggCfg.mode, getValue:valueGetter, distinctCol: aggCfg.distinctCol, label });
+    if (aggCfg.asPercent) aggCat = toPercentify(aggCat, label);
+    if (aggCat.length){ aggCat.sort(function(a,b){return (b[label]||0)-(a[label]||0);}); topName=String(aggCat[0][picks.category]); topVal=aggCat[0][label]||0; }
+    var set={}; rows.forEach(function(r){ var v=r[picks.category]; if (v!=null) set[String(v)]=true; }); cats=Object.keys(set).length;
+  }
+  var periodMin=null, periodMax=null, lastVal=null, prevVal=null;
+  if (picks.time){
+    rows.forEach(function(r){ var y=parseYearish(r[picks.time]); if(y!=null){ if(periodMin==null||y<periodMin) periodMin=y; if(periodMax==null||y>periodMax) periodMax=y; } });
+    var perAgg = groupAggregate(rows.filter(function(r){return r[picks.time]!=null;}), [picks.time], { mode: aggCfg.mode, getValue:valueGetter, distinctCol: aggCfg.distinctCol, label })
+      .sort(function(a,b){ return String(a[picks.time]).localeCompare(String(b[picks.time])); });
+    if (aggCfg.asPercent) perAgg = toPercentify(perAgg, label);
+    if (perAgg.length>=1) lastVal = perAgg[perAgg.length-1][label]||0;
+    if (perAgg.length>=2) prevVal = perAgg[perAgg.length-2][label]||0;
+  }
+
+  var boxes='';
+  boxes += '<div class="box"><div class="title">Totaal '+(fmt.label)+'</div><div class="value">'+formatNumber(total, fmt.kind, fmt.dec, fmt.cur)+'</div></div>';
+  if (cats!=null) boxes += '<div class="box"><div class="title">Unieke categorieën</div><div class="value">'+cats.toLocaleString("nl-NL")+'</div></div>';
+  boxes += '<div class="box"><div class="title">Rijen</div><div class="value">'+rows.length.toLocaleString("nl-NL")+'</div></div>';
+  boxes += '<div class="box"><div class="title">Kolommen</div><div class="value">'+currentCols.length.toLocaleString("nl-NL")+'</div></div>';
+  if (periodMin!=null) boxes += '<div class="box"><div class="title">Periode</div><div class="value">'+periodMin+' – '+periodMax+'</div></div>';
+  if (topName) boxes += '<div class="box"><div class="title">Top categorie</div><div class="value">'+topName+' ('+formatNumber(topVal, fmt.kind, fmt.dec, fmt.cur)+')</div></div>';
+  if (lastVal!=null){
+    var delta = prevVal!=null ? (lastVal - prevVal) : 0;
+    var pct = prevVal ? (delta/prevVal) : 0;
+    boxes += '<div class="box"><div class="title">Laatste vs vorige</div><div class="value">'+formatNumber(delta, fmt.kind, fmt.dec, fmt.cur)+' ('+formatNumber(pct,"percent",2)+')</div></div>';
+  }
+  el("kpis").innerHTML = boxes;
+}
+
+/* Render (categorie bar/treemap/donut + secundaire donut + trend) */
+function renderAll(rowsRaw, cols, picks){
+  var title = el("title").value, subtitle = el("subtitle").value;
+  var fullTitle = subtitle ? (title + "<br><sup>" + subtitle + "</sup>") : title;
+
+  var dec = Math.max(0, Math.min(6, Number(el("decimals").value)||0));
+  var fmtKind = el("valueFormat").value;
+  var fmt = { kind: fmtKind, dec: dec, cur: el("currencySym").value, label: el("valueSource").value==="expr" ? "formule" : (el("aggType").value==="count"?"aantal":el("aggType").value==="countDistinct"?"aantal uniek":el("value").value) };
+
+  var aggMode = el("aggType").value;
+  var distinctCol = el("distinctCol").value;
+  var showOthers = el("showOthers").checked;
+  var hideTotals = el("hideTotals").checked;
+  var catChartType = el("catChartType").value;
+  var trendChartType = el("trendChartType").value;
+  var topN = Math.max(3, Math.min(25, Number(el("topN").value)||12));
+  var asPercent = (fmtKind==="percent");
+
+  var rows = rowsRaw.map(function(r){ var o={}; currentCols.forEach(function(c){o[c]=r[c];}); return o; });
+  if (hideTotals && picks.category){
+    rows = rows.filter(function(r){ var v = String(r[picks.category]||""); return !/^(grand\s*total|totaal)$/i.test(v); });
+  }
+
+  var valueGetter = (el("valueSource").value==="expr")
+    ? function(r){ return evalExprForRow(el("valueExpr").value, r); }
+    : function(r){ var n=Number(r[el("value").value]); return isFinite(n)?n:NaN; };
+
+  // KPIs & preview
+  tblPreview(rows, currentCols); profile(currentCols, rows);
+  updateKPIs(rows, picks, valueGetter, { mode: aggMode, distinctCol: distinctCol, asPercent: asPercent }, fmt);
+
+  var label="___v";
+  var catAgg = groupAggregate(rows.filter(function(r){return picks.category? r[picks.category]!=null : true;}), picks.category?[picks.category]:[], { mode: aggMode, getValue:valueGetter, distinctCol:distinctCol, label:label });
+  if (asPercent) catAgg = toPercentify(catAgg, label);
+  catAgg.sort(function(a,b){ return (b[label]||0)-(a[label]||0); });
+  var top = picks.category ? catAgg.slice(0, topN) : catAgg;
+  if (showOthers && picks.category && catAgg.length>top.length){
+    var rest = catAgg.slice(topN);
+    var sumRest = rest.reduce(function(s,r){return s+(Number(r[label])||0);},0);
+    var o={}; o[picks.category]="Overig"; o[label]=sumRest; top.push(o);
+  }
+  if (!showOthers) top = top.filter(function(r){ return !picks.category || String(r[picks.category])!=="Overig"; });
+
+  // categorie chart
+  var catDiv = el("catChart"); catDiv.innerHTML="";
+  if (picks.category){
+    if (catChartType==="treemap"){
+      if (picks.subcategory){
+        var twoD = groupAggregate(rows.filter(function(r){ return r[picks.category]!=null && r[picks.subcategory]!=null; }), [picks.category, picks.subcategory], { mode: aggMode, getValue:valueGetter, distinctCol:distinctCol, label:label });
+        if (asPercent) twoD = toPercentify(twoD, label);
+        if (twoD.length){
+          var labels=[], parents=[], vals=[], parentSet={};
+          twoD.forEach(function(r){ parentSet[String(r[picks.category])]=true; });
+          Object.keys(parentSet).forEach(function(par){
+            var children = twoD.filter(function(r){ return r[picks.category]===par; });
+            var sum = children.reduce(function(s,r){ return s + (Number(r[label])||0); }, 0);
+            labels.push(String(par)); parents.push(""); vals.push(sum);
+            children.forEach(function(ch){ labels.push(String(ch[picks.subcategory])); parents.push(String(par)); vals.push(Number(ch[label])||0); });
+          });
+          Plotly.newPlot(catDiv, [{type:"treemap",labels:labels,parents:parents,values:vals,textinfo:"label+value+percent parent"}],
+            {title:fullTitle,margin:{t:70,l:10,r:10,b:10},uniformtext:{minsize:10,mode:"hide"}},{displaylogo:false,responsive:true});
+        } else {
+          // fallback 1D
+          Plotly.newPlot(catDiv,[{type:"treemap",
+            labels: top.map(function(r){return String(r[picks.category]);}),
+            parents: top.map(function(){return ""; }),
+            values: top.map(function(r){return r[label]||0;}),
+            textinfo:"label+value+percent root"}],
+            {title:fullTitle,margin:{t:70,l:10,r:10,b:10},uniformtext:{minsize:10,mode:"hide"}},{displaylogo:false,responsive:true});
+        }
+      } else {
+        Plotly.newPlot(catDiv,[{type:"treemap",
+          labels: top.map(function(r){return String(r[picks.category]);}),
+          parents: top.map(function(){return ""; }),
+          values: top.map(function(r){return r[label]||0;}),
+          textinfo:"label+value+percent root"}],
+          {title:fullTitle,margin:{t:70,l:10,r:10,b:10},uniformtext:{minsize:10,mode:"hide"}},{displaylogo:false,responsive:true});
+      }
+    } else if (catChartType==="donut"){
+      Plotly.newPlot(catDiv, [{
+        type:"pie", hole:0.55,
+        labels: top.map(function(r){return String(r[picks.category]);}),
+        values: top.map(function(r){return r[label]||0;}),
+        textinfo:(asPercent?"percent+label":"label+percent"),
+        hovertemplate:"%{label}: %{value:,} (%{percent})<extra></extra>"
+      }], {title:fullTitle,margin:{t:70,l:10,r:10,b:10}}, {displaylogo:false,responsive:true});
+    } else {
+      var bar = top.slice().reverse();
+      var xfmt = asPercent ? ".0%" : ",~s";
+      Plotly.newPlot(catDiv, [{type:"bar",orientation:"h",
+        y: bar.map(function(r){return String(r[picks.category]);}),
+        x: bar.map(function(r){return r[label]||0;}),
+        marker:{color:palette}}],
+        {title:fullTitle,margin:{t:70,l:180,r:20,b:40},yaxis:{automargin:true},xaxis:{tickformat:xfmt,title:fmt.label}},
+        {displaylogo:false,responsive:true});
+    }
+  } else catDiv.innerHTML = '<div class="hint" style="padding:12px">Selecteer minimaal een categorie.</div>';
+
+  // secundaire (donut)
+  var secDiv = el("secondaryChart"); secDiv.innerHTML="";
+  if (picks.category){
+    Plotly.newPlot(secDiv, [{
+      type:"pie", hole:0.55,
+      labels: top.map(function(r){return String(r[picks.category]);}),
+      values: top.map(function(r){return r[label]||0;}),
+      textinfo:(asPercent?"percent+label":"label+percent"),
+      hovertemplate:"%{label}: %{value:,} (%{percent})<extra></extra>"
+    }], {title:fullTitle,margin:{t:70,l:10,r:10,b:10}}, {displaylogo:false,responsive:true});
+  } else {
+    secDiv.innerHTML = '<div class="hint" style="padding:12px">Kies een categorie om een verdeling te tonen.</div>';
+  }
+
+  // trend
+  var trDiv = el("trendChart"); trDiv.innerHTML="";
+  if (picks.time){
+    rows.forEach(function(r){ var y=r[picks.time]; if (y && y.getFullYear) y=y.getFullYear(); r[picks.time]=String(y); });
+    var aggAll = groupAggregate(rows.filter(function(r){ return picks.category? r[picks.category]!=null : true; }), picks.category?[picks.category]:[], { mode: aggMode, getValue:valueGetter, distinctCol:distinctCol, label:label });
+    aggAll.sort(function(a,b){ return (b[label]||0)-(a[label]||0); });
+    var leaders = picks.category ? aggAll.slice(0, topN).map(function(r){return String(r[picks.category]);}) : ["Totaal"];
+    if (showOthers && picks.category && aggAll.length>leaders.length) leaders.push("Overig");
+    if (!showOthers) leaders = leaders.filter(function(n){return n!=="Overig";});
+
+    var traces=[];
+    leaders.forEach(function(cat){
+      var subset;
+      if (cat==="Overig"){
+        var topSet={}; aggAll.slice(0, topN).forEach(function(r){ topSet[String(r[picks.category])]=true; });
+        subset = rows.filter(function(r){ return !topSet[String(r[picks.category])] && r[picks.time]!=null; });
+      } else if (cat==="Totaal" && !picks.category){
+        subset = rows.filter(function(r){ return r[picks.time]!=null; });
+      } else {
+        subset = rows.filter(function(r){ return String(r[picks.category])===cat && r[picks.time]!=null; });
+      }
+      var per = groupAggregate(subset, [picks.time], { mode: aggMode, getValue:valueGetter, distinctCol:distinctCol, label:label })
+        .sort(function(a,b){ return String(a[picks.time]).localeCompare(String(b[picks.time])); });
+
+      if (asPercent) per = toPercentify(per, label);
+
+      var tr={type:"scatter", name:cat, x: per.map(function(r){return r[picks.time];}), y: per.map(function(r){return r[label]||0;})};
+      var tt=el("trendChartType").value;
+      if (tt==="line"){ tr.mode="lines+markers"; }
+      else if (tt==="area"){ tr.mode="lines"; tr.fill="tozeroy"; }
+      else { tr.mode="markers"; }
+      traces.push(tr);
+    });
+    var yfmt = asPercent ? ".0%" : ",~s";
+    Plotly.newPlot(trDiv,traces,{title:fullTitle,margin:{t:70,l:60,r:20,b:50},xaxis:{title:tidy(picks.time)},yaxis:{tickformat:yfmt,title:fmt.label}},
+      {displaylogo:false,responsive:true});
+  } else trDiv.innerHTML = '<div class="hint" style="padding:12px">Selecteer de jaar-/periodekolom.</div>';
+
+  el("foot").textContent = "Bron: "+sourceLabel+" • Sheet: "+(currentSheet||"-")+" • Header-rijen: "+el("hdrRows").value+" • Categorie: "+(picks.category||"-")+" • Subcategorie: "+(picks.subcategory||"-")+" • Waarde: "+fmt.label+" • Aggregatie: "+el("aggType").value+" • TopN="+topN+(el('hideTotals').checked?" • Grand Total verborgen":"")+(el('showOthers').checked?" • Overig getoond":" • Overig verborgen");
+}
+
+/* Build/load/prefs (incl. CSV) */
+function applyPreferences(sheet, cols){
+  try{
+    var key="nace_inf_prefs_v69:"+sheet, p=JSON.parse(localStorage.getItem(key)||"{}");
+    ["catChartType","trendChartType","valueSource","aggType","valueFormat"].forEach(function(id){ if (p[id]!=null && el(id)) el(id).value = p[id]; });
+    if (typeof p.showOthers==="boolean") el("showOthers").checked = p.showOthers;
+    if (typeof p.hideTotals==="boolean") el("hideTotals").checked = p.hideTotals;
+    if (typeof p.topN==="number") el("topN").value = p.topN;
+    if (typeof p.decimals==="number") el("decimals").value = p.decimals;
+    if (typeof p.currencySym==="string") el("currencySym").value = p.currencySym;
+    if (typeof p.valueExpr==="string") el("valueExpr").value = p.valueExpr;
+    if (typeof p.hdr==="string") el("hdrRows").value = p.hdr;
+    return p;
+  }catch(_){ return {}; }
+}
+function savePreferences(sheet, picks){
+  try{
+    var key="nace_inf_prefs_v69:"+sheet;
+    var p={
+      category:picks.category, subcategory:picks.subcategory, value:picks.value, time:picks.time,
+      catChartType:el("catChartType").value, trendChartType:el("trendChartType").value,
+      valueSource:el("valueSource").value, aggType:el("aggType").value,
+      valueFormat:el("valueFormat").value, showOthers:el("showOthers").checked,
+      hideTotals:el("hideTotals").checked, topN:Number(el("topN").value)||12,
+      decimals:Number(el("decimals").value)||0, currencySym:el("currencySym").value,
+      valueExpr:el("valueExpr").value, hdr:el("hdrRows").value, distinctCol:el("distinctCol").value
+    };
+    localStorage.setItem(key, JSON.stringify(p));
+  }catch(_){}
+}
+function hydrateColsAndGuesses(cols, rows, prefObj){
+  var guess=detectColumns(cols, rows);
+  function choose(key){ var pref = prefObj && prefObj[key]; return pref && cols.indexOf(pref)!==-1 ? pref : (guess[key]||""); }
+  setSelectOptions(el("category"), cols, choose("category"));
+  setSelectOptions(el("subcategory"), cols, choose("subcategory"));
+  setSelectOptions(el("value"), cols, choose("value"));
+  setSelectOptions(el("time"), cols, choose("time"));
+  setSelectOptions(el("distinctCol"), cols, (prefObj && prefObj.distinctCol) || cols[0] || "");
+}
+function buildAndShow(){
+  if (!rawMatrix){ setStatus("err","Geen matrix geladen."); return; }
+  var hdrSel=el("hdrRows").value||"auto";
+  var built=buildObjects(rawMatrix, hdrSel);
+  currentRows=built.rows; currentCols=built.cols;
+  el("sheetInfo").textContent = "Header-rijen gebruikt: "+(built.hdrUsed.length? built.hdrUsed.join(", ") : "—");
+
+  var prefs = applyPreferences(currentSheet, currentCols);
+  hydrateColsAndGuesses(currentCols, currentRows, prefs);
+
+  var enable = currentCols.length>0 && currentRows.length>0;
+  ["btnRender","btnPng","btnSvg","topN","hideTotals","catChartType","trendChartType","showOthers",
+   "valueSource","aggType","valueFormat","decimals","currencySym","valueExpr","distinctCol",
+   "value","category","subcategory","time"].forEach(function(id){ el(id).disabled=!enable; });
+
+  el("valueSource").onchange = function(){
+    var vs=el("valueSource").value;
+    el("valueColWrap").style.display = (vs==="column")?"block":"none";
+    el("valueExprWrap").style.display = (vs==="expr")?"block":"none";
+  };
+  el("valueSource").dispatchEvent(new Event("change"));
+  el("aggType").onchange = function(){
+    el("distinctWrap").style.display = (el("aggType").value==="countDistinct")?"block":"none";
+  };
+  el("aggType").dispatchEvent(new Event("change"));
+
+  tblPreview(currentRows, currentCols); profile(currentCols, currentRows);
+
+  if (enable){
+    var picks={ category: el("category").value, subcategory: el("subcategory").value, value: el("value").value, time: el("time").value };
+    savePreferences(currentSheet, picks);
+    renderAll(currentRows,currentCols,picks);
+  } else {
+    setStatus("err","Geen bruikbare rijen/kolommen gevonden in dit sheet.");
+  }
+}
+
+/* Excel/CSV laden */
+function loadSelectedSheet(){
+  if (!workbook) return;
+  currentSheet = el("sheetName").value;
+  rawMatrix = XLSX.utils.sheet_to_json(workbook.Sheets[currentSheet], {header:1, defval:null, blankrows:false});
+  setStatus("ok","Sheet geladen: "+currentSheet);
+  buildAndShow();
+}
+function loadWorkbookFromArrayBuffer(buf, label){
+  try { workbook=XLSX.read(buf,{type:"array",cellDates:true,dateNF:"yyyy"}); }
+  catch(e){ setStatus("err","Excel parse error: "+e.message); return; }
+  sourceLabel = label || "lokaal";
+  var sheets=workbook.SheetNames||[];
+  if(!sheets.length){ setStatus("err","Geen sheets gevonden."); return; }
+  var preferred=(function(){ for (var i=0;i<sheets.length;i++){ if (String(sheets[i]).toLowerCase()==="dashboard") return sheets[i]; } return sheets[0]; })();
+  setSelectOptions(el("sheetName"), sheets, preferred);
+  el("hdrRows").disabled=false;
+  currentSheet = el("sheetName").value;
+  rawMatrix = XLSX.utils.sheet_to_json(workbook.Sheets[currentSheet], {header:1, defval:null, blankrows:false});
+  setStatus("ok","Loaded ✔ Sheets: "+sheets.length+" ("+sourceLabel+") • Selected: "+currentSheet);
+  buildAndShow();
+}
+function loadCsvTextAsWorkbook(text, label){
+  try{
+    var wb = XLSX.read(text, { type:"string" });
+    workbook = wb;
+    sourceLabel = label || "lokaal CSV";
+    var sheets=workbook.SheetNames||[];
+    if(!sheets.length){ setStatus("err","CSV bevat geen data."); return; }
+    setSelectOptions(el("sheetName"), sheets, sheets[0]);
+    el("hdrRows").disabled=false;
+    currentSheet = el("sheetName").value;
+    rawMatrix = XLSX.utils.sheet_to_json(workbook.Sheets[currentSheet], {header:1, defval:null, blankrows:false});
+    setStatus("ok","Loaded ✔ CSV ("+sourceLabel+") • Sheet: "+currentSheet);
+    buildAndShow();
+  }catch(e){
+    setStatus("err","CSV parse error: "+e.message);
+  }
+}
+function loadWorkbookFromUrl(){
+  setLoading(true);
+  var url=tidy(el("excelUrl").value);
+  if (/^s:\/\//i.test(url)) url = url.replace(/^s:\/\//i,"https://");
+  var m=url.match(/^https?:\/\/github\.com\/([^/]+)\/([^/]+)\/blob\/([^/]+)\/(.+)$/i);
+  if (m) url = "https://raw.githubusercontent.com/"+m[1]+"/"+m[2]+"/"+m[3]+"/"+m[4];
+  fetch(url, {cache:"no-store"}).then(function(res){
+    if (!res.ok) throw new Error("HTTP "+res.status);
+    var ct=(res.headers.get("content-type")||"").toLowerCase();
+    if (url.toLowerCase().endsWith(".csv") || ct.includes("text/csv") || ct.includes("application/csv")){
+      return res.text().then(function(txt){ setLoading(false); loadCsvTextAsWorkbook(txt, url); });
+    } else {
+      return res.arrayBuffer().then(function(buf){ setLoading(false); loadWorkbookFromArrayBuffer(buf, url); });
+    }
+  }).catch(function(e){
+    setLoading(false);
+    setStatus("err","Error: "+e.message);
+  });
+}
+function loadLocalFile(file){
+  var name = (file && file.name || "").toLowerCase();
+  if (!name){ setStatus("err","Geen bestandsnaam."); return; }
+  setStatus("ok","Bestand gekozen: "+file.name+" (laden…)"); log("Read local file: "+file.name);
+  if (name.endsWith(".csv")){
+    var r1=new FileReader();
+    r1.onerror=function(){ setStatus("err","Kon CSV niet lezen."); };
+    r1.onload=function(e){ loadCsvTextAsWorkbook(e.target.result, "lokaal:"+file.name); };
+    r1.readAsText(file, "utf-8");
+  } else {
+    var r2=new FileReader();
+    r2.onerror=function(){ setStatus("err","Kon XLSX niet lezen."); };
+    r2.onload=function(e){ loadWorkbookFromArrayBuffer(e.target.result, "lokaal:"+file.name); };
+    r2.readAsArrayBuffer(file);
+  }
+}
+
+/* Wire */
+function wire(){
+  el("btnLoad").onclick=loadWorkbookFromUrl;
+  el("sheetName").onchange=loadSelectedSheet;
+  el("hdrRows").onchange=buildAndShow;
+
+  el("btnRender").onclick=function(){
+    var picks={ category: el("category").value, subcategory: el("subcategory").value, value: el("value").value, time: el("time").value };
+    savePreferences(currentSheet, picks);
+    renderAll(currentRows,currentCols,picks);
+  };
+  el("btnPng").onclick=function(){ Plotly.downloadImage(el("catChart"),{format:"png",width:1400,height:900,filename:"data_infographic"}); };
+  el("btnSvg").onclick=function(){ Plotly.downloadImage(el("catChart"),{format:"svg",width:1400,height:900,filename:"data_infographic"}); };
+
+  ["excelUrl","topN","hideTotals","catChartType","trendChartType","showOthers","valueSource","aggType","valueFormat","decimals","currencySym"].forEach(function(id){
+    var n=el(id); n.addEventListener("change", function(){ if (!el("btnRender").disabled) el("btnRender").click(); });
+    if (id==="excelUrl") n.addEventListener("keydown",function(e){ if (e.key==="Enter"){ e.preventDefault(); loadWorkbookFromUrl(); }});
+  });
+  ["valueExpr","distinctCol","category","subcategory","value","time"].forEach(function(id){
+    el(id).addEventListener("change", function(){ if (!el("btnRender").disabled) el("btnRender").click(); });
+  });
+
+  el("fileInput").addEventListener("change", function(){ if (this.files && this.files[0]) loadLocalFile(this.files[0]); });
+  var dz=el("dropZone");
+  function stop(e){ e.preventDefault(); e.stopPropagation(); }
+  ["dragenter","dragover","dragleave","drop"].forEach(function(ev){ dz.addEventListener(ev, stop, false); });
+  ["dragenter","dragover"].forEach(function(){ dz.addEventListener("dragenter",function(){dz.classList.add("drag");},false); dz.addEventListener("dragover",function(){dz.classList.add("drag");},false); });
+  ["dragleave","drop"].forEach(function(){ dz.addEventListener("dragleave",function(){dz.classList.remove("drag");},false); dz.addEventListener("drop",function(){dz.classList.remove("drag");},false); });
+  dz.addEventListener("drop", function(e){ var files=e.dataTransfer.files; if(files && files[0]) loadLocalFile(files[0]); }, false);
+}
+wire();
+</script>
+</body>
+</html>
